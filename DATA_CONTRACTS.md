@@ -1,6 +1,6 @@
 # Data Contracts (Phase 1)
 
-Last updated: 2026-03-13
+Last updated: 2026-06-15
 
 Canonical raw input files (expected in `data/raw/` once ingested):
 - `raw_features_full.csv`

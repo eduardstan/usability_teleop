@@ -1,6 +1,6 @@
 # Task List (Canonical)
 
-Last updated: 2026-03-13
+Last updated: 2026-06-15
 
 ## P0: Repository Hygiene
 - [x] Consolidate versioned planning/validation docs into canonical docs.
@@ -47,3 +47,10 @@ Last updated: 2026-03-13
 ## P7: Runtime Metadata
 - [x] Emit per-command run manifests with elapsed time and status for stage commands.
 - [x] Document `run_manifest_<command>_<timestamp>.json` vs `run_manifest_<command>_latest.json`.
+
+## P8: Submission-Ready Repository Refresh
+- [x] Refocus README on submitted-paper reproduction.
+- [x] Refocus EXPERIMENTS.md on the core submitted-paper pipeline.
+- [x] Move ablation into optional reviewer-response documentation.
+- [x] Document `outputs_cluster_snapshot/` as the polished artifact snapshot.
+- [x] Update AGENTS.md for release-ready onboarding.

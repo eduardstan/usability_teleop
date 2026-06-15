@@ -220,6 +220,10 @@ def _build_publication_figures(
     cls_comparison_df: pd.DataFrame,
     inf_reg_df: pd.DataFrame,
     inf_cls_df: pd.DataFrame,
+    questionnaire_long_df: pd.DataFrame,
+    claim_reg_agreement_df: pd.DataFrame,
+    claim_cls_agreement_df: pd.DataFrame,
+    claim_feature_impact_df: pd.DataFrame,
     figures_dir: Path,
 ) -> None:
     from usability_teleop.viz.figures import (
@@ -228,18 +232,23 @@ def _build_publication_figures(
         plot_global_vs_target_specific_auc,
         plot_global_vs_target_specific_r2,
         plot_permutation_summary,
-        plot_protocol_dashboard,
+        plot_questionnaire_boxplots,
+        plot_questionnaire_intermetric_correlation,
         plot_regression_overview,
     )
+    from usability_teleop.viz.claim_figures import (
+        plot_claim_feature_set_impact,
+        plot_claim_target_agreement_classification,
+        plot_claim_target_agreement_regression,
+    )
     from usability_teleop.viz.inference_figures import (
-        plot_inference_bayesian,
         plot_inference_classification_ci,
-        plot_inference_pvalues,
         plot_inference_regression_ci,
     )
 
     figures_dir.mkdir(parents=True, exist_ok=True)
-    plot_correlation_heatmap(corr_df, figures_dir / "figure_correlation_heatmap.png")
+    plot_correlation_heatmap(corr_df, figures_dir / "figure_correlation_heatmap_pearson.png", "pearson")
+    plot_correlation_heatmap(corr_df, figures_dir / "figure_correlation_heatmap_spearman.png", "spearman")
     plot_regression_overview(reg_df, figures_dir / "figure_regression_overview.png")
     plot_classification_overview(cls_df, figures_dir / "figure_classification_overview.png")
     plot_permutation_summary(reg_perm, cls_perm, figures_dir / "figure_permutation_pvalues.png")
@@ -250,15 +259,22 @@ def _build_publication_figures(
     )
     plot_inference_regression_ci(inf_reg_df, figures_dir / "figure_inference_regression_ci.png")
     plot_inference_classification_ci(inf_cls_df, figures_dir / "figure_inference_classification_ci.png")
-    plot_inference_pvalues(inf_reg_df, inf_cls_df, figures_dir / "figure_inference_pvalues.png")
-    plot_inference_bayesian(inf_reg_df, inf_cls_df, figures_dir / "figure_inference_bayesian.png")
-    plot_protocol_dashboard(
-        reg_comparison_df,
-        reg_perm,
-        cls_perm,
-        inf_reg_df,
-        inf_cls_df,
-        figures_dir / "figure_protocol_dashboard.png",
+    plot_questionnaire_boxplots(questionnaire_long_df, figures_dir / "figure_questionnaire_boxplots.png")
+    plot_questionnaire_intermetric_correlation(
+        questionnaire_long_df,
+        figures_dir / "figure_questionnaire_intermetric_correlation.png",
+    )
+    plot_claim_target_agreement_regression(
+        claim_reg_agreement_df,
+        figures_dir / "figure_claim_target_agreement_regression.png",
+    )
+    plot_claim_target_agreement_classification(
+        claim_cls_agreement_df,
+        figures_dir / "figure_claim_target_agreement_classification.png",
+    )
+    plot_claim_feature_set_impact(
+        claim_feature_impact_df,
+        figures_dir / "figure_claim_feature_set_impact.png",
     )
 
 
@@ -434,9 +450,7 @@ def _run_inference_bundle(
         baseline_regression_model=exp.inference.baseline_regression_model,
         baseline_classification_model=exp.inference.baseline_classification_model,
         bootstrap_iterations=exp.inference.bootstrap_iterations,
-        bayesian_bootstrap_samples=exp.inference.bayesian_bootstrap_samples,
         paired_alpha=exp.inference.paired_alpha,
-        fdr_alpha=exp.inference.fdr_alpha,
         random_seed=args.seed,
     )
     y_reg = prepare_targets(questionnaire, "regression")
@@ -493,6 +507,161 @@ def _run_stat_validation_bundle(
     return reg_perm, cls_perm, reg_comparison_df, cls_comparison_df, inf_reg_df, inf_cls_df
 
 
+def _build_claim_artifacts(
+    reg_df: pd.DataFrame,
+    cls_df: pd.DataFrame,
+    reg_perm_df: pd.DataFrame | None,
+    cls_perm_df: pd.DataFrame | None,
+) -> dict[str, pd.DataFrame]:
+    """Build claim-support tables from estimation/stat-validation outputs."""
+    reg_valid = reg_df.copy()
+    cls_valid = cls_df[cls_df["status"] == "ok"].copy() if "status" in cls_df.columns else cls_df.copy()
+
+    # 1) Target-wise model agreement: best feature set per model, then summarize spread across models.
+    reg_tm = (
+        reg_valid.sort_values(["target", "model", "r2"], ascending=[True, True, False])
+        .groupby(["target", "model"], as_index=False)
+        .head(1)
+        .reset_index(drop=True)
+    )
+    cls_tm = (
+        cls_valid.sort_values(["target", "model", "auc"], ascending=[True, True, False])
+        .groupby(["target", "model"], as_index=False)
+        .head(1)
+        .reset_index(drop=True)
+    )
+
+    def _agreement_table(df: pd.DataFrame, score_col: str, eps: float) -> pd.DataFrame:
+        rows: list[dict[str, object]] = []
+        for target, grp in df.groupby("target"):
+            g = grp.sort_values(score_col, ascending=False).reset_index(drop=True)
+            best_row = g.iloc[0]
+            best_score = float(best_row[score_col])
+            second_score = float(g.iloc[1][score_col]) if len(g) > 1 else float("nan")
+            median_score = float(g[score_col].median())
+            rows.append(
+                {
+                    "target": str(target),
+                    "best_model": str(best_row["model"]),
+                    "best_feature_set_for_best_model": str(best_row["feature_set"]),
+                    "best_score": best_score,
+                    "second_score": second_score,
+                    "mean_across_models": float(g[score_col].mean()),
+                    "std_across_models": float(g[score_col].std(ddof=1)) if len(g) > 1 else 0.0,
+                    "range_across_models": float(g[score_col].max() - g[score_col].min()),
+                    "winner_gap_top1_top2": float(best_score - second_score),
+                    "winner_gap_top1_median": float(best_score - median_score),
+                    "models_within_eps_of_best": int((g[score_col] >= best_score - eps).sum()),
+                    "eps": float(eps),
+                    "n_models": int(len(g)),
+                }
+            )
+        return pd.DataFrame(rows).sort_values("best_score", ascending=False).reset_index(drop=True)
+
+    reg_agreement = _agreement_table(reg_tm, "r2", eps=0.05)
+    cls_agreement = _agreement_table(cls_tm, "auc", eps=0.02)
+
+    # 2) Feature-set impact: best model per target within each feature set.
+    reg_fs = (
+        reg_valid.sort_values(["feature_set", "target", "r2"], ascending=[True, True, False])
+        .groupby(["feature_set", "target"], as_index=False)
+        .head(1)
+        .groupby("feature_set", as_index=False)
+        .agg(
+            reg_best_target_r2_mean=("r2", "mean"),
+            reg_best_target_r2_std=("r2", "std"),
+            reg_best_target_r2_min=("r2", "min"),
+            reg_best_target_r2_max=("r2", "max"),
+        )
+    )
+    cls_fs = (
+        cls_valid.sort_values(["feature_set", "target", "auc"], ascending=[True, True, False])
+        .groupby(["feature_set", "target"], as_index=False)
+        .head(1)
+        .groupby("feature_set", as_index=False)
+        .agg(
+            cls_best_target_auc_mean=("auc", "mean"),
+            cls_best_target_auc_std=("auc", "std"),
+            cls_best_target_auc_min=("auc", "min"),
+            cls_best_target_auc_max=("auc", "max"),
+            cls_best_target_acc_mean=("accuracy", "mean"),
+        )
+    )
+    feature_set_impact = (
+        reg_fs.merge(cls_fs, on="feature_set", how="outer")
+        .sort_values(["reg_best_target_r2_mean", "cls_best_target_auc_mean"], ascending=False)
+        .reset_index(drop=True)
+    )
+
+    # 3) Target predictability profile, with permutation significance if available.
+    reg_best = (
+        reg_valid.sort_values(["target", "r2"], ascending=[True, False])
+        .groupby("target", as_index=False)
+        .head(1)[["target", "model", "feature_set", "r2", "rmse", "mae"]]
+        .rename(
+            columns={
+                "model": "reg_best_model",
+                "feature_set": "reg_best_feature_set",
+                "r2": "reg_best_r2",
+                "rmse": "reg_best_rmse",
+                "mae": "reg_best_mae",
+            }
+        )
+    )
+    cls_best = (
+        cls_valid.sort_values(["target", "auc"], ascending=[True, False])
+        .groupby("target", as_index=False)
+        .head(1)[["target", "model", "feature_set", "auc", "accuracy", "balanced_accuracy", "f1_macro"]]
+        .rename(
+            columns={
+                "model": "cls_best_model",
+                "feature_set": "cls_best_feature_set",
+                "auc": "cls_best_auc",
+                "accuracy": "cls_best_accuracy",
+                "balanced_accuracy": "cls_best_balanced_accuracy",
+                "f1_macro": "cls_best_f1_macro",
+            }
+        )
+    )
+    target_profile = reg_best.merge(cls_best, on="target", how="outer")
+    if reg_perm_df is not None and not reg_perm_df.empty:
+        target_profile = target_profile.merge(
+            reg_perm_df[["target", "p_value", "significant"]].rename(
+                columns={"p_value": "reg_perm_p_value", "significant": "reg_perm_significant"}
+            ),
+            on="target",
+            how="left",
+        )
+    if cls_perm_df is not None and not cls_perm_df.empty:
+        target_profile = target_profile.merge(
+            cls_perm_df[["target", "p_value", "significant"]].rename(
+                columns={"p_value": "cls_perm_p_value", "significant": "cls_perm_significant"}
+            ),
+            on="target",
+            how="left",
+        )
+    target_profile = target_profile.sort_values("target").reset_index(drop=True)
+
+    return {
+        "claim_target_model_agreement_regression": reg_agreement,
+        "claim_target_model_agreement_classification": cls_agreement,
+        "claim_feature_set_impact_summary": feature_set_impact,
+        "claim_target_predictability_profile": target_profile,
+    }
+
+
+def _build_questionnaire_response_table(questionnaire: pd.DataFrame) -> pd.DataFrame:
+    """Build long-form questionnaire responses table for distribution plots."""
+    y = prepare_targets(questionnaire, "regression")
+    long_df = (
+        y.reset_index()
+        .melt(id_vars=["user_id"], var_name="target", value_name="response")
+        .sort_values(["target", "user_id"])
+        .reset_index(drop=True)
+    )
+    return long_df
+
+
 def _run_final_shap(
     x_user: pd.DataFrame,
     questionnaire: pd.DataFrame,
@@ -508,11 +677,110 @@ def _run_final_shap(
     return run_final_explainability(
         x_user=x_user,
         y_reg=prepare_targets(questionnaire, "regression"),
+        y_cls=prepare_targets(questionnaire, "classification"),
         final_models=final_models,
         figure_dir=figures_dir,
         max_targets=args.max_targets or exp.shap.max_targets_default,
         seed=args.seed,
+        models_config=models_config,
     )
+
+
+def cmd_build_claim_artifacts(args: argparse.Namespace, logger: object) -> int:
+    start = time.perf_counter()
+    start_utc = datetime.now(UTC)
+    outputs: list[str] = []
+    status = "ok"
+    error: str | None = None
+    tables_dir = Path(args.tables_dir).resolve()
+    figures_dir = Path(args.figures_dir).resolve()
+    tables_dir.mkdir(parents=True, exist_ok=True)
+    figures_dir.mkdir(parents=True, exist_ok=True)
+    reg_path = tables_dir / "estimation_regression.csv"
+    cls_path = tables_dir / "estimation_classification.csv"
+    if not reg_path.exists() or not cls_path.exists():
+        logger.error(
+            "Missing estimation tables. Run run-estimation or build-paper-artifacts first. Expected: %s and %s",
+            reg_path,
+            cls_path,
+        )
+        status = "error"
+        error = f"Missing estimation tables: {reg_path} and/or {cls_path}"
+        _write_run_manifest(
+            command="build_claim_artifacts",
+            args=args,
+            start_utc=start_utc,
+            elapsed_seconds=time.perf_counter() - start,
+            status=status,
+            outputs=outputs,
+            error=error,
+        )
+        return 1
+
+    reg_df = pd.read_csv(reg_path)
+    cls_df = pd.read_csv(cls_path)
+    reg_perm_path = tables_dir / "permutation_regression_results.csv"
+    cls_perm_path = tables_dir / "permutation_classification_results.csv"
+    reg_perm_df = pd.read_csv(reg_perm_path) if reg_perm_path.exists() else pd.DataFrame()
+    cls_perm_df = pd.read_csv(cls_perm_path) if cls_perm_path.exists() else pd.DataFrame()
+
+    claim_tables = _build_claim_artifacts(reg_df, cls_df, reg_perm_df, cls_perm_df)
+    for stem, df in claim_tables.items():
+        out = tables_dir / f"{stem}.csv"
+        df.to_csv(out, index=False)
+        outputs.append(str(out))
+        logger.info("claim artifact table written to %s", out)
+
+    from usability_teleop.viz.claim_figures import (
+        plot_claim_feature_set_impact,
+        plot_claim_target_agreement_classification,
+        plot_claim_target_agreement_regression,
+    )
+    from usability_teleop.viz.figures import (
+        plot_questionnaire_boxplots,
+        plot_questionnaire_intermetric_correlation,
+    )
+
+    plot_claim_target_agreement_regression(
+        claim_tables["claim_target_model_agreement_regression"],
+        figures_dir / "figure_claim_target_agreement_regression.png",
+    )
+    plot_claim_target_agreement_classification(
+        claim_tables["claim_target_model_agreement_classification"],
+        figures_dir / "figure_claim_target_agreement_classification.png",
+    )
+    plot_claim_feature_set_impact(
+        claim_tables["claim_feature_set_impact_summary"],
+        figures_dir / "figure_claim_feature_set_impact.png",
+    )
+    q_path = tables_dir / "questionnaire_responses.csv"
+    if q_path.exists():
+        questionnaire_df = pd.read_csv(q_path)
+        plot_questionnaire_boxplots(questionnaire_df, figures_dir / "figure_questionnaire_boxplots.png")
+        plot_questionnaire_intermetric_correlation(
+            questionnaire_df,
+            figures_dir / "figure_questionnaire_intermetric_correlation.png",
+        )
+        outputs.append(str(figures_dir / "figure_questionnaire_boxplots.png"))
+        outputs.append(str(figures_dir / "figure_questionnaire_intermetric_correlation.png"))
+    outputs.extend(
+        [
+            str(figures_dir / "figure_claim_target_agreement_regression.png"),
+            str(figures_dir / "figure_claim_target_agreement_classification.png"),
+            str(figures_dir / "figure_claim_feature_set_impact.png"),
+        ]
+    )
+
+    _write_run_manifest(
+        command="build_claim_artifacts",
+        args=args,
+        start_utc=start_utc,
+        elapsed_seconds=time.perf_counter() - start,
+        status=status,
+        outputs=outputs,
+        error=error,
+    )
+    return 0
 
 
 def cmd_run_estimation(args: argparse.Namespace, logger: object) -> int:
@@ -775,6 +1043,7 @@ def cmd_run_stat_validation(args: argparse.Namespace, logger: object) -> int:
 
     reg_df = pd.read_csv(reg_path)
     cls_df = pd.read_csv(cls_path)
+    questionnaire_long_df = _build_questionnaire_response_table(bundle.questionnaire)
     try:
         reg_perm, cls_perm, reg_comparison_df, cls_comparison_df, inf_reg_df, inf_cls_df = _run_stat_validation_bundle(
             x_user,
@@ -806,12 +1075,19 @@ def cmd_run_stat_validation(args: argparse.Namespace, logger: object) -> int:
     cls_cmp_path = tables_dir / "classification_best_global_vs_target_specific.csv"
     inf_reg_path = tables_dir / "inference_regression.csv"
     inf_cls_path = tables_dir / "inference_classification.csv"
+    q_path = tables_dir / "questionnaire_responses.csv"
     reg_perm.to_csv(reg_perm_path, index=False)
     cls_perm.to_csv(cls_perm_path, index=False)
     reg_comparison_df.to_csv(reg_cmp_path, index=False)
     cls_comparison_df.to_csv(cls_cmp_path, index=False)
     inf_reg_df.to_csv(inf_reg_path, index=False)
     inf_cls_df.to_csv(inf_cls_path, index=False)
+    questionnaire_long_df.to_csv(q_path, index=False)
+    claim_tables = _build_claim_artifacts(reg_df, cls_df, reg_perm, cls_perm)
+    for stem, df in claim_tables.items():
+        out = tables_dir / f"{stem}.csv"
+        df.to_csv(out, index=False)
+        outputs.append(str(out))
     outputs.extend(
         [
             str(corr_path),
@@ -821,6 +1097,7 @@ def cmd_run_stat_validation(args: argparse.Namespace, logger: object) -> int:
             str(cls_cmp_path),
             str(inf_reg_path),
             str(inf_cls_path),
+            str(q_path),
         ]
     )
     logger.info("stat-validation tables written to %s", tables_dir)
@@ -865,14 +1142,17 @@ def cmd_build_paper_artifacts(args: argparse.Namespace, logger: object) -> int:
         )
         return 1
     y_corr = prepare_targets(bundle.questionnaire, stage="correlation")
+    questionnaire_long_df = _build_questionnaire_response_table(bundle.questionnaire)
     corr_df = run_correlation_analysis(
         x_user,
         y_corr,
         CorrelationConfig(alpha=args.alpha, effect_threshold=args.effect_threshold),
     )
     corr_df.to_csv(tables_dir / "correlation_results.csv", index=False)
+    questionnaire_long_df.to_csv(tables_dir / "questionnaire_responses.csv", index=False)
     logger.info("correlation table written to %s", tables_dir / "correlation_results.csv")
     outputs.append(str(tables_dir / "correlation_results.csv"))
+    outputs.append(str(tables_dir / "questionnaire_responses.csv"))
 
     try:
         reg_df, cls_df, best_df = _run_estimation(x_user, bundle.questionnaire, args, logger)
@@ -897,6 +1177,12 @@ def cmd_build_paper_artifacts(args: argparse.Namespace, logger: object) -> int:
         inf_cls_df.to_csv(tables_dir / "inference_classification.csv", index=False)
         logger.info("stat-validation tables written to %s", tables_dir)
 
+        claim_tables = _build_claim_artifacts(reg_df, cls_df, reg_perm, cls_perm)
+        for stem, df in claim_tables.items():
+            out = tables_dir / f"{stem}.csv"
+            df.to_csv(out, index=False)
+            logger.info("claim artifact table written to %s", out)
+
         _build_publication_figures(
             corr_df=corr_df,
             reg_df=reg_df,
@@ -907,6 +1193,10 @@ def cmd_build_paper_artifacts(args: argparse.Namespace, logger: object) -> int:
             cls_comparison_df=cls_comparison_df,
             inf_reg_df=inf_reg_df,
             inf_cls_df=inf_cls_df,
+            questionnaire_long_df=questionnaire_long_df,
+            claim_reg_agreement_df=claim_tables["claim_target_model_agreement_regression"],
+            claim_cls_agreement_df=claim_tables["claim_target_model_agreement_classification"],
+            claim_feature_impact_df=claim_tables["claim_feature_set_impact_summary"],
             figures_dir=figures_dir,
         )
         logger.info("publication overview figures written to %s", figures_dir)
@@ -951,8 +1241,18 @@ def cmd_build_paper_artifacts(args: argparse.Namespace, logger: object) -> int:
             str(tables_dir / "classification_best_global_vs_target_specific.csv"),
             str(tables_dir / "inference_regression.csv"),
             str(tables_dir / "inference_classification.csv"),
+            str(tables_dir / "questionnaire_responses.csv"),
+            str(tables_dir / "claim_target_model_agreement_regression.csv"),
+            str(tables_dir / "claim_target_model_agreement_classification.csv"),
+            str(tables_dir / "claim_feature_set_impact_summary.csv"),
+            str(tables_dir / "claim_target_predictability_profile.csv"),
             str(tables_dir / "final_models.csv"),
             str(tables_dir / "final_explainability_shap.csv"),
+            str(figures_dir / "figure_questionnaire_boxplots.png"),
+            str(figures_dir / "figure_questionnaire_intermetric_correlation.png"),
+            str(figures_dir / "figure_claim_target_agreement_regression.png"),
+            str(figures_dir / "figure_claim_target_agreement_classification.png"),
+            str(figures_dir / "figure_claim_feature_set_impact.png"),
         ]
     )
     _write_run_manifest(
@@ -979,13 +1279,17 @@ def cmd_build_figures(args: argparse.Namespace, logger: object) -> int:
         plot_global_vs_target_specific_auc,
         plot_global_vs_target_specific_r2,
         plot_permutation_summary,
-        plot_protocol_dashboard,
+        plot_questionnaire_boxplots,
+        plot_questionnaire_intermetric_correlation,
         plot_regression_overview,
     )
+    from usability_teleop.viz.claim_figures import (
+        plot_claim_feature_set_impact,
+        plot_claim_target_agreement_classification,
+        plot_claim_target_agreement_regression,
+    )
     from usability_teleop.viz.inference_figures import (
-        plot_inference_bayesian,
         plot_inference_classification_ci,
-        plot_inference_pvalues,
         plot_inference_regression_ci,
     )
 
@@ -1005,6 +1309,10 @@ def cmd_build_figures(args: argparse.Namespace, logger: object) -> int:
         cls_comparison_df = _load_csv_or_warn(tables_dir / "classification_best_global_vs_target_specific.csv", logger)
         inf_reg_df = _load_csv_or_warn(tables_dir / "inference_regression.csv", logger)
         inf_cls_df = _load_csv_or_warn(tables_dir / "inference_classification.csv", logger)
+        questionnaire_df = _load_csv_or_warn(tables_dir / "questionnaire_responses.csv", logger)
+        claim_reg_df = _load_csv_or_warn(tables_dir / "claim_target_model_agreement_regression.csv", logger)
+        claim_cls_df = _load_csv_or_warn(tables_dir / "claim_target_model_agreement_classification.csv", logger)
+        claim_fs_df = _load_csv_or_warn(tables_dir / "claim_feature_set_impact_summary.csv", logger)
 
         built: list[str] = []
         skipped: list[str] = []
@@ -1013,13 +1321,28 @@ def cmd_build_figures(args: argparse.Namespace, logger: object) -> int:
             logger.warning("figure skipped: %s (%s)", fig_name, reason)
             skipped.append(fig_name)
 
-        if {"pearson_highlight", "pearson_r", "feature", "target"}.issubset(corr_df.columns):
-            if _run_plot(plot_correlation_heatmap, figures_dir / "figure_correlation_heatmap.png", logger, corr_df):
-                built.append("figure_correlation_heatmap.png")
+        if {"feature", "target", "pearson_r", "spearman_rho"}.issubset(corr_df.columns):
+            if _run_plot(
+                lambda df, out: plot_correlation_heatmap(df, out, "pearson"),
+                figures_dir / "figure_correlation_heatmap_pearson.png",
+                logger,
+                corr_df,
+            ):
+                built.append("figure_correlation_heatmap_pearson.png")
             else:
-                skipped.append("figure_correlation_heatmap.png")
+                skipped.append("figure_correlation_heatmap_pearson.png")
+            if _run_plot(
+                lambda df, out: plot_correlation_heatmap(df, out, "spearman"),
+                figures_dir / "figure_correlation_heatmap_spearman.png",
+                logger,
+                corr_df,
+            ):
+                built.append("figure_correlation_heatmap_spearman.png")
+            else:
+                skipped.append("figure_correlation_heatmap_spearman.png")
         else:
-            _mark_skip("figure_correlation_heatmap.png", "missing correlation columns")
+            _mark_skip("figure_correlation_heatmap_pearson.png", "missing correlation columns")
+            _mark_skip("figure_correlation_heatmap_spearman.png", "missing correlation columns")
 
         if _run_plot(plot_regression_overview, figures_dir / "figure_regression_overview.png", logger, reg_df):
             built.append("figure_regression_overview.png")
@@ -1078,46 +1401,54 @@ def cmd_build_figures(args: argparse.Namespace, logger: object) -> int:
             skipped.append("figure_inference_classification_ci.png")
 
         if _run_plot(
-            plot_inference_pvalues,
-            figures_dir / "figure_inference_pvalues.png",
+            plot_questionnaire_boxplots,
+            figures_dir / "figure_questionnaire_boxplots.png",
             logger,
-            inf_reg_df,
-            inf_cls_df,
+            questionnaire_df,
         ):
-            built.append("figure_inference_pvalues.png")
+            built.append("figure_questionnaire_boxplots.png")
         else:
-            skipped.append("figure_inference_pvalues.png")
+            skipped.append("figure_questionnaire_boxplots.png")
 
         if _run_plot(
-            plot_inference_bayesian,
-            figures_dir / "figure_inference_bayesian.png",
+            plot_questionnaire_intermetric_correlation,
+            figures_dir / "figure_questionnaire_intermetric_correlation.png",
             logger,
-            inf_reg_df,
-            inf_cls_df,
+            questionnaire_df,
         ):
-            built.append("figure_inference_bayesian.png")
+            built.append("figure_questionnaire_intermetric_correlation.png")
         else:
-            skipped.append("figure_inference_bayesian.png")
+            skipped.append("figure_questionnaire_intermetric_correlation.png")
 
-        has_dashboard_inputs = any(
-            not df.empty for df in [comparison_df, reg_perm_df, cls_perm_df, inf_reg_df, inf_cls_df]
-        )
-        if has_dashboard_inputs:
-            if _run_plot(
-                plot_protocol_dashboard,
-                figures_dir / "figure_protocol_dashboard.png",
-                logger,
-                comparison_df,
-                reg_perm_df,
-                cls_perm_df,
-                inf_reg_df,
-                inf_cls_df,
-            ):
-                built.append("figure_protocol_dashboard.png")
-            else:
-                skipped.append("figure_protocol_dashboard.png")
+        if _run_plot(
+            plot_claim_target_agreement_regression,
+            figures_dir / "figure_claim_target_agreement_regression.png",
+            logger,
+            claim_reg_df,
+        ):
+            built.append("figure_claim_target_agreement_regression.png")
         else:
-            _mark_skip("figure_protocol_dashboard.png", "no dashboard inputs available")
+            skipped.append("figure_claim_target_agreement_regression.png")
+
+        if _run_plot(
+            plot_claim_target_agreement_classification,
+            figures_dir / "figure_claim_target_agreement_classification.png",
+            logger,
+            claim_cls_df,
+        ):
+            built.append("figure_claim_target_agreement_classification.png")
+        else:
+            skipped.append("figure_claim_target_agreement_classification.png")
+
+        if _run_plot(
+            plot_claim_feature_set_impact,
+            figures_dir / "figure_claim_feature_set_impact.png",
+            logger,
+            claim_fs_df,
+        ):
+            built.append("figure_claim_feature_set_impact.png")
+        else:
+            skipped.append("figure_claim_feature_set_impact.png")
 
         ab_built, ab_skipped = _build_ablation_figures_from_tables(tables_dir, figures_dir, logger)
         built.extend(ab_built)

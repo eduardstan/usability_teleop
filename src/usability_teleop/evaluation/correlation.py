@@ -64,6 +64,7 @@ def run_correlation_analysis(
                     "spearman_effective": spearman_effective,
                     "pearson_highlight": pearson_sig and pearson_effective,
                     "spearman_highlight": spearman_sig and spearman_effective,
+                    "joint_highlight": (pearson_sig and pearson_effective) and (spearman_sig and spearman_effective),
                 }
             )
 

@@ -1,8 +1,16 @@
 # Development History
 
-Last updated: 2026-03-13
+Last updated: 2026-06-15
 
 This file summarizes major repository milestones that were previously tracked across versioned planning/validation artifacts.
+
+
+## 2026-06-15: Submission-Ready Repository Refresh
+- Refocused public documentation on the submitted-paper reproduction path.
+- Clarified that `build-paper-artifacts` with `configs/models_full.yaml`, 1000 nested permutations, and seed 42 is the primary artifact-generation command.
+- Moved ablation documentation into reviewer-contingency guidance; ablation remains implemented but was not part of the submitted manuscript results.
+- Clarified that local cluster-downloaded artifact snapshots are ignored and that `outputs/` is the default regeneration path.
+- Updated contributor bootstrap instructions in `AGENTS.md` to preserve this release-ready state.
 
 ## 2026-03 (v3): Protocol Unification
 - Introduced unified protocol architecture with explicit lanes:

@@ -1,50 +1,35 @@
-# Usability Teleop
+# Usability Teleoperation
 
-Last updated: 2026-03-13
+Last updated: 2026-06-15
 
-Clean, reproducible, publication-grade pipeline for validating the claims in `draft.tex`.
+This repository contains the reproducible analysis pipeline for a paper on whether IMU-based teleoperation kinematics encode subjective user-experience signals. The code builds the tables and figures used in the submitted manuscript from the raw dataset files, with deterministic configuration, run metadata, and publication-style visualizations.
 
-This repository is the experiment source of truth:
-- data ingestion and validation,
-- feature construction and fold-safe selection,
-- LOSO estimation,
-- statistical validation (correlation/permutation/inference),
-- final refit and explainability,
-- publication-ready figures and tables,
-- ablation study outputs.
+The submitted manuscript uses the core paper-artifact pipeline. The ablation pipeline is implemented and documented as optional reviewer-response work, but it was not part of the submitted experimental package.
 
-## 1) Repository Structure
+## Repository Layout
 
 ```text
-.
-├── AGENTS.md
-├── DATA_CONTRACTS.md
-├── DEV_HISTORY.md
-├── IMPLEMENTATION_PLAN.md
-├── TASK_LIST.md
-├── README.md
-├── configs/
-│   ├── default.yaml
-│   ├── experiment.yaml
-│   ├── models_fast.yaml
-│   └── models_full.yaml
-├── data/
-│   ├── raw/
-│   ├── interim/
-│   └── processed/
-├── outputs/
-│   ├── tables/
-│   ├── figures/
-│   └── runs/
-├── src/usability_teleop/
-└── tests/
+configs/                  Experiment and model-grid configuration
+data/raw/                 Required raw dataset files
+outputs/tables/           Regenerated CSV tables
+outputs/figures/          Regenerated figures
+outputs/runs/             Run manifests, timing, and build reports
+src/usability_teleop/     Python package and CLI implementation
+tests/                    Unit and workflow tests
 ```
 
-## 2) Environment Setup
+Important documents:
 
-Python baseline: `3.12.x`
+- `DATA_CONTRACTS.md`: raw input file contracts.
+- `EXPERIMENTS.md`: exact runbook for reproducing submitted-paper artifacts.
+- `AGENTS.md`: bootstrap notes for future contributors/agents.
+- `DEV_HISTORY.md`: concise history of repository evolution.
 
-### Option A: `venv` (recommended when conda is unavailable)
+## Installation
+
+Python baseline: `3.12.x`.
+
+Use `venv`:
 
 ```bash
 python3.12 -m venv .venv
@@ -54,7 +39,7 @@ python -m pip install -e .
 python -m pip install -e .[dev]
 ```
 
-### Option B: conda
+Or use conda:
 
 ```bash
 conda env create -f environment.yml
@@ -70,314 +55,75 @@ usability-teleop doctor
 pytest -q
 ```
 
-## 3) Data Inputs
+## Data
 
-Expected raw inputs are validated from `data/raw/` (see `DATA_CONTRACTS.md`):
+The pipeline expects these files under `data/raw/`:
+
 - `raw_features_full.csv`
 - `labels_full.csv`
 - `User_risposte.xlsx`
 - `tempi_media.csv`
 
-Validate and normalize:
+Validate the local dataset before running experiments:
 
 ```bash
 usability-teleop validate-data --source-dir data/raw --copy-to-raw
 ```
 
-## 4) Active CLI Commands
+See `DATA_CONTRACTS.md` for structural and alignment constraints.
 
-### Core Protocol
-- `run-estimation`
-- `run-stat-validation`
-- `fit-final-models`
-- `run-final-explainability`
-- `build-figures`
-- `build-paper-artifacts`
+## Reproduce the Submitted Paper Artifacts
 
-### Ablation
-- `run-ablation`
-- `build-ablation-figures`
-- `build-ablation-artifacts`
-
-### Utilities
-- `doctor`
-- `validate-data`
-
-## 5) CLI API Reference
-
-This section documents the active API surface and exact parameter semantics.
-
-### Global default semantics
-- `--models-config`:
-  - unset: use `configs/models_full.yaml` (registry default).
-  - set: load the specified model profile YAML.
-- `--max-models`:
-  - unset (`None`): use all models defined in the selected `models-config` YAML.
-  - set (`N`): keep first `N` model families per task from the selected YAML.
-- `--max-feature-sets`:
-  - unset (`None`): use all generated feature-set definitions.
-  - set (`N`): keep first `N` feature-set definitions.
-- `--n-permutations`:
-  - unset (`None`): use the default from `--experiment-config` (`configs/experiment.yaml` by default).
-- `--top-k-per-axis`:
-  - for estimation/final-fit/full-pipeline: single integer `k` or unset (`None`) for no fold-safe top-k screening.
-  - for ablation: comma-separated list (for example `1,2,3,5`), each value defines one ablation stage.
-- `--num-workers`:
-  - exposed on `run-estimation`, `run-stat-validation`, `build-paper-artifacts`, `run-ablation`, `build-ablation-artifacts`.
-  - `1` keeps sequential deterministic lane execution.
-  - `>1` enables parallel lanes/workers where available.
-
-### `doctor`
-- Runs environment/project sanity checks.
-- Parameters: none.
-
-### `validate-data`
-- Purpose: strict raw-data contract validation (+ optional canonical copy).
-- Parameters:
-  - `--source-dir` (default: `data/raw`): input directory to validate.
-  - `--copy-to-raw` (flag): if set, copy validated artifacts to canonical `data/raw`.
-
-### `run-estimation`
-- Purpose: nested LOSO estimation for regression + classification tracks.
-- Parameters:
-  - `--data-dir` (default: `data/raw`)
-  - `--tables-dir` (default: `outputs/tables`)
-  - `--runs-dir` (default: `outputs/runs`)
-  - `--seed` (default: `42`)
-  - `--experiment-config` (default: unset; resolves to `configs/experiment.yaml`)
-  - `--models-config` (default: unset; resolves to `configs/models_full.yaml`)
-  - `--max-models` (default: unset; all models from YAML)
-  - `--max-feature-sets` (default: unset; all feature sets)
-  - `--num-workers` (default: `1`; parallel lane workers)
-  - `--top-k-per-axis` (default: unset; no fold-safe top-k screening)
-
-### `run-stat-validation`
-- Purpose: correlation + permutation tests + inference + global-vs-target tables.
-- Parameters:
-  - `--data-dir` (default: `data/raw`)
-  - `--tables-dir` (default: `outputs/tables`)
-  - `--runs-dir` (default: `outputs/runs`)
-  - `--seed` (default: `42`)
-  - `--experiment-config` (default: unset; resolves to `configs/experiment.yaml`)
-  - `--models-config` (default: unset; resolves to `configs/models_full.yaml`)
-  - `--max-models` (default: unset; all models from YAML)
-  - `--max-feature-sets` (default: unset; all feature sets)
-  - `--num-workers` (default: `1`; parallel permutation/inference lanes)
-  - `--n-permutations` (default: unset; uses experiment config default)
-  - `--nested-permutation` (flag): enable nested permutation mode.
-
-### `fit-final-models`
-- Purpose: fit final models from `estimation_best_configs.csv`.
-- Parameters:
-  - `--data-dir` (default: `data/raw`)
-  - `--tables-dir` (default: `outputs/tables`)
-  - `--runs-dir` (default: `outputs/runs`)
-  - `--seed` (default: `42`)
-  - `--experiment-config` (default: unset; resolves to `configs/experiment.yaml`)
-  - `--models-config` (default: unset; resolves to `configs/models_full.yaml`)
-  - `--top-k-per-axis` (default: unset; no fold-safe top-k screening)
-
-### `run-final-explainability`
-- Purpose: SHAP explainability using `final_models.csv`.
-- Parameters:
-  - `--data-dir` (default: `data/raw`)
-  - `--tables-dir` (default: `outputs/tables`)
-  - `--figures-dir` (default: `outputs/figures`)
-  - `--runs-dir` (default: `outputs/runs`)
-  - `--seed` (default: `42`)
-  - `--experiment-config` (default: unset; resolves to `configs/experiment.yaml`)
-  - `--max-targets` (default: unset; uses experiment config SHAP default)
-
-### `build-figures`
-- Purpose: build protocol figures from existing CSV tables only (no recompute).
-- Parameters:
-  - `--tables-dir` (default: `outputs/tables`)
-  - `--figures-dir` (default: `outputs/figures`)
-  - `--runs-dir` (default: `outputs/runs`)
-
-### `build-paper-artifacts`
-- Purpose: one-command full protocol run (tables + figures).
-- Parameters:
-  - `--data-dir` (default: `data/raw`)
-  - `--tables-dir` (default: `outputs/tables`)
-  - `--figures-dir` (default: `outputs/figures`)
-  - `--runs-dir` (default: `outputs/runs`)
-  - `--seed` (default: `42`)
-  - `--experiment-config` (default: unset; resolves to `configs/experiment.yaml`)
-  - `--models-config` (default: unset; resolves to `configs/models_full.yaml`)
-  - `--max-models` (default: unset; all models from YAML)
-  - `--max-feature-sets` (default: unset; all feature sets)
-  - `--num-workers` (default: `1`; parallel estimation/stat lanes)
-  - `--top-k-per-axis` (default: unset; no fold-safe top-k screening)
-  - `--max-targets` (default: `5`)
-  - `--alpha` (default: `0.05`)
-  - `--effect-threshold` (default: `0.30`)
-  - `--n-permutations` (default: unset; uses experiment config default)
-  - `--nested-permutation` (flag): enable nested permutation mode.
-
-### `run-ablation`
-- Purpose: ablation tables for baseline vs fold-safe top-k-per-axis filtering stages.
-- Parameters:
-  - `--data-dir` (default: `data/raw`)
-  - `--tables-dir` (default: `outputs/tables`)
-  - `--runs-dir` (default: `outputs/runs`)
-  - `--seed` (default: `42`)
-  - `--experiment-config` (default: unset; resolves to `configs/experiment.yaml`)
-  - `--models-config` (default: unset; resolves to `configs/models_full.yaml`)
-  - `--max-models` (default: unset; all models from YAML)
-  - `--max-feature-sets` (default: unset; all feature sets)
-  - `--num-workers` (default: `1`; parallel ablation stage workers)
-  - `--top-k-per-axis` (default: `1,2,3,5`; comma-separated ablation stage values)
-- Why no `--n-permutations` here:
-  - current ablation scope is feature-selection sensitivity on estimation metrics.
-  - permutation/inference are already provided by `run-stat-validation` / `build-paper-artifacts`.
-  - this keeps ablation walltime tractable for broad top-k sweeps.
-
-### `build-ablation-figures`
-- Purpose: ablation figures from existing ablation CSV tables only.
-- Parameters:
-  - `--tables-dir` (default: `outputs/tables`)
-  - `--figures-dir` (default: `outputs/figures`)
-  - `--runs-dir` (default: `outputs/runs`)
-
-### `build-ablation-artifacts`
-- Purpose: one-command ablation pipeline (tables + ablation figures).
-- Parameters:
-  - `--data-dir` (default: `data/raw`)
-  - `--tables-dir` (default: `outputs/tables`)
-  - `--figures-dir` (default: `outputs/figures`)
-  - `--runs-dir` (default: `outputs/runs`)
-  - `--seed` (default: `42`)
-  - `--experiment-config` (default: unset; resolves to `configs/experiment.yaml`)
-  - `--models-config` (default: unset; resolves to `configs/models_full.yaml`)
-  - `--max-models` (default: unset; all models from YAML)
-  - `--max-feature-sets` (default: unset; all feature sets)
-  - `--num-workers` (default: `1`; parallel ablation stage workers)
-  - `--top-k-per-axis` (default: `1,2,3,5`; comma-separated ablation stage values)
-
-## 6) Key Configuration Knobs
-
-### Model profile (`--models-config`)
-- `configs/models_fast.yaml`: faster smoke/development runs.
-- `configs/models_full.yaml`: default paper profile (paired/symmetric regression-classification model ordering).
-
-Model pairing in `models_full.yaml` is index-aligned (1..10 regression <-> 1..10 classification) to simplify reporting and cross-checking.
-Pair map:
-1. `LinearRegression` <-> `LinearDiscriminantAnalysis`
-2. `Ridge` <-> `RidgeLikeClassifier`
-3. `Lasso` <-> `LassoLikeClassifier`
-4. `ElasticNet` <-> `ElasticNetClassifier`
-5. `KNeighborsRegressor` <-> `KNeighborsClassifier`
-6. `SVR` <-> `SVC`
-7. `DecisionTreeRegressor` <-> `DecisionTreeClassifier`
-8. `RandomForestRegressor` <-> `RandomForestClassifier`
-9. `GradientBoostingRegressor` <-> `GradientBoostingClassifier`
-10. `XGBRegressor` <-> `XGBClassifier`
-
-### Experiment protocol (`--experiment-config`)
-Use `configs/experiment.yaml` (or custom path) for:
-- scoring,
-- inner CV settings,
-- permutation defaults,
-- inference defaults,
-- SHAP defaults.
-
-### Class balancing
-`--class-balance` is deprecated and removed from active CLI commands.
-- current protocol runs with balancing disabled (`none`) for both estimation and ablation.
-- rationale: avoid asymmetry with regression and keep current comparisons methodologically aligned.
-- future work can reintroduce balancing as an explicit, isolated experiment axis.
-
-### Feature-selection knob
-- `--top-k-per-axis` controls fold-safe variance-based screening per quaternion axis.
-- `--max-feature-sets` only caps run breadth (not statistical selection).
-- `run-ablation` varies fold-safe selection via `--top-k-per-axis` as a comma list (for example `1,2,3,5,8`).
-
-## 7) Stage-by-Stage Reproducible Pipeline
-
-Use this sequence for transparent, resume-by-stage execution.
-
-```bash
-conda activate usability_teleop_clean
-
-# 1) Estimation (nested LOSO)
-usability-teleop run-estimation \
-  --data-dir data/raw \
-  --tables-dir outputs/tables \
-  --models-config configs/models_full.yaml \
-  --num-workers 24 \
-  --max-models 10 \
-  --max-feature-sets 16 \
-  --top-k-per-axis 3 \
-  --seed 42
-
-# 2) Statistical validation (correlation + permutation + inference)
-usability-teleop run-stat-validation \
-  --data-dir data/raw \
-  --tables-dir outputs/tables \
-  --models-config configs/models_full.yaml \
-  --num-workers 24 \
-  --max-models 10 \
-  --max-feature-sets 16 \
-  --n-permutations 1000 \
-  --seed 42
-
-# 3) Final refit from winners
-usability-teleop fit-final-models \
-  --data-dir data/raw \
-  --tables-dir outputs/tables \
-  --models-config configs/models_full.yaml \
-  --top-k-per-axis 3 \
-  --seed 42
-
-# 4) Explainability from final models
-usability-teleop run-final-explainability \
-  --data-dir data/raw \
-  --tables-dir outputs/tables \
-  --figures-dir outputs/figures \
-  --experiment-config configs/experiment.yaml \
-  --max-targets 5 \
-  --seed 42
-
-# 5) Build protocol figures from existing CSV tables
-usability-teleop build-figures \
-  --tables-dir outputs/tables \
-  --figures-dir outputs/figures \
-  --runs-dir outputs/runs
-
-# 6) Ablation tables + figures in one command
-usability-teleop build-ablation-artifacts \
-  --data-dir data/raw \
-  --tables-dir outputs/tables \
-  --figures-dir outputs/figures \
-  --runs-dir outputs/runs \
-  --models-config configs/models_full.yaml \
-  --num-workers 24 \
-  --max-models 10 \
-  --max-feature-sets 16 \
-  --top-k-per-axis 1,2,3,4,5,6,7,8,9,10 \
-  --seed 42
-```
-
-## 8) One-Command Convenience Run
+The one-command submitted-paper run is:
 
 ```bash
 usability-teleop build-paper-artifacts \
   --data-dir data/raw \
   --tables-dir outputs/tables \
   --figures-dir outputs/figures \
+  --runs-dir outputs/runs \
   --models-config configs/models_full.yaml \
-  --num-workers 24 \
-  --max-models 10 \
-  --max-feature-sets 16 \
-  --top-k-per-axis 3 \
   --n-permutations 1000 \
+  --nested-permutation \
+  --num-workers 20 \
   --seed 42
 ```
 
-## 9) Output Contracts
+Notes:
 
-### Core tables (`outputs/tables/`)
+- `configs/models_full.yaml` is the submitted-paper model profile.
+- `configs/models_fast.yaml` is for smoke tests only.
+- If `--max-models` and `--max-feature-sets` are omitted, all configured models and all generated feature sets are used.
+- `--nested-permutation` recomputes the LOSO/tuning procedure under each label permutation and is the submitted-paper validation mode.
+- `--num-workers` can be adjusted to local hardware. More workers are not always faster for small data because process overhead and model-level parallelism can dominate.
+
+Regenerated artifacts are written to `outputs/`. Local cluster-downloaded snapshots such as `outputs_cluster_snapshot/` are ignored and are not part of the release.
+
+## Main CLI Commands
+
+- `doctor`: check project layout and runtime dependencies.
+- `validate-data`: validate raw data files.
+- `run-estimation`: run LOSO regression and classification estimation.
+- `run-stat-validation`: run correlations, nested permutation tests, inference tables, and global-vs-target comparisons.
+- `fit-final-models`: refit selected final models on full data.
+- `run-final-explainability`: build SHAP tables and figures from final models.
+- `build-figures`: rebuild figures from existing CSV tables only.
+- `build-claim-artifacts`: build claim-support tables and figures from existing estimation/stat tables.
+- `build-paper-artifacts`: run the full submitted-paper pipeline.
+
+Reviewer-contingency ablation commands:
+
+- `run-ablation`
+- `build-ablation-figures`
+- `build-ablation-artifacts`
+
+These ablation commands are available but are not required to reproduce the submitted paper.
+
+## Expected Core Tables
+
+`build-paper-artifacts` writes these CSV files under `outputs/tables/`:
+
+- `questionnaire_responses.csv`
 - `correlation_results.csv`
 - `estimation_regression.csv`
 - `estimation_classification.csv`
@@ -388,89 +134,70 @@ usability-teleop build-paper-artifacts \
 - `inference_classification.csv`
 - `regression_best_global_vs_target_specific.csv`
 - `classification_best_global_vs_target_specific.csv`
+- `claim_target_model_agreement_regression.csv`
+- `claim_target_model_agreement_classification.csv`
+- `claim_feature_set_impact_summary.csv`
+- `claim_target_predictability_profile.csv`
 - `final_models.csv`
 - `final_explainability_shap.csv`
 
-### Ablation tables (`outputs/tables/`)
-- `ablation_summary.csv`
-- `ablation_breakdown.csv`
-- `ablation_feature_filter_summary.csv`
-- `ablation_target_distributions.csv`
+## Expected Core Figures
 
-### Core figures (`outputs/figures/`)
-- `figure_correlation_heatmap.png`
+`build-paper-artifacts` writes these figures under `outputs/figures/`:
+
+- `figure_questionnaire_boxplots.png`
+- `figure_questionnaire_intermetric_correlation.png`
+- `figure_correlation_heatmap_pearson.png`
+- `figure_correlation_heatmap_spearman.png`
 - `figure_regression_overview.png`
 - `figure_classification_overview.png`
-- `figure_permutation_pvalues.png`
 - `figure_regression_global_vs_target_specific.png`
 - `figure_classification_global_vs_target_specific.png`
+- `figure_permutation_pvalues.png`
 - `figure_inference_regression_ci.png`
 - `figure_inference_classification_ci.png`
-- `figure_inference_pvalues.png`
-- `figure_inference_bayesian.png`
-- `figure_protocol_dashboard.png`
+- `figure_claim_target_agreement_regression.png`
+- `figure_claim_target_agreement_classification.png`
+- `figure_claim_feature_set_impact.png`
+- `figure_final_shap_regression_<target>_<feature-set>.png`
+- `figure_final_shap_classification_<target>_<feature-set>.png`
 
-### Ablation figures (`outputs/figures/`)
-- `figure_ablation_stage_summary.png`
-- `figure_ablation_delta_heatmap.png`
-- `figure_ablation_target_distributions.png`
+## Run Metadata
 
-### Run metadata (`outputs/runs/`)
-- `build_figures_report.json`
-- `build_ablation_figures_report.json`
-- `run_manifest_<command>_<timestamp>.json`
-- `run_manifest_<command>_latest.json`
+Every stage command writes metadata under `outputs/runs/`:
 
-Each `run_manifest_*` stores command args, UTC start/end timestamps, elapsed seconds, git commit hash, status, output paths, and error details.
-- `run_manifest_<command>_<timestamp>.json` is immutable run history.
-- `run_manifest_<command>_latest.json` is overwritten by the most recent run of that command.
+- `run_manifest_<command>_<timestamp>.json`: immutable history record.
+- `run_manifest_<command>_latest.json`: latest-run pointer.
+- `build_figures_report.json`: figure build report.
 
-## 10) Cluster Execution Pattern
+Manifests include command arguments, start/end UTC timestamps, elapsed seconds, git commit hash, output paths, status, and error details when relevant.
 
-Recommended pattern:
-1. Run each stage as an independent job (estimation, stat-validation, final-fit, explainability, figure build, ablation).
-2. Keep shared storage paths fixed (`outputs/tables`, `outputs/figures`, `outputs/runs`).
-3. Re-run only failed or updated stages; downstream stages consume existing CSV artifacts.
-4. Capture per-command runtime metadata from `outputs/runs/run_manifest_*` for paper reporting.
+## Optional Ablation Path
 
-Example shell skeleton:
+The ablation pipeline evaluates fold-safe feature-selection sensitivity over `--top-k-per-axis` values. It is implemented for reviewer follow-up:
 
 ```bash
-#!/usr/bin/env bash
-set -euo pipefail
-
-conda activate usability_teleop_clean
-
-PROFILE=configs/models_full.yaml
-SEED=42
-
-usability-teleop run-estimation --data-dir data/raw --tables-dir outputs/tables --models-config "$PROFILE" --num-workers 24 --seed "$SEED"
-usability-teleop run-stat-validation --data-dir data/raw --tables-dir outputs/tables --models-config "$PROFILE" --num-workers 24 --n-permutations 1000 --seed "$SEED"
-usability-teleop fit-final-models --data-dir data/raw --tables-dir outputs/tables --models-config "$PROFILE" --seed "$SEED"
-usability-teleop run-final-explainability --data-dir data/raw --tables-dir outputs/tables --figures-dir outputs/figures --seed "$SEED"
-usability-teleop build-figures --tables-dir outputs/tables --figures-dir outputs/figures --runs-dir outputs/runs
-usability-teleop build-ablation-artifacts --data-dir data/raw --tables-dir outputs/tables --figures-dir outputs/figures --runs-dir outputs/runs --models-config "$PROFILE" --num-workers 24 --top-k-per-axis 1,2,3,4,5,6,7,8,9,10 --seed "$SEED"
+usability-teleop build-ablation-artifacts \
+  --data-dir data/raw \
+  --tables-dir outputs/tables \
+  --figures-dir outputs/figures \
+  --runs-dir outputs/runs \
+  --models-config configs/models_full.yaml \
+  --num-workers 20 \
+  --top-k-per-axis 1,2,4,8 \
+  --seed 42
 ```
 
-## 11) Testing and Quality Gates
+Ablation does not expose `--n-permutations`; its scope is feature-selection sensitivity, while permutation inference belongs to `run-stat-validation` and `build-paper-artifacts`.
 
-Run before commit/merge:
+## Development
+
+Useful checks:
 
 ```bash
 pytest -q
-ruff check .
-ruff format --check .
-mypy
+ruff check src tests
+python -m compileall -q src/usability_teleop
 ```
 
-## 11) Deprecation Policy
-
-- No legacy/versioned planning files (`*_v*.md`) are maintained.
-- Historical milestones are centralized in `DEV_HISTORY.md`.
-- Canonical planning docs are `IMPLEMENTATION_PLAN.md` and `TASK_LIST.md` only.
-
-## 12) Troubleshooting
-
-- Missing figure/table input: rerun the upstream stage; figure builders intentionally skip missing dependencies with warnings.
-- Unexpected parser rejection for balancing mode: this flag is currently deprecated and unavailable.
-- Slow iteration: use `configs/models_fast.yaml`, lower `--max-models`, `--max-feature-sets`, `--num-workers`, and `--n-permutations`.
+Keep generated outputs reproducible through CLI commands and configuration files. Production logic belongs under `src/`, tests under `tests/`, and plotting style under `src/usability_teleop/viz/theme.py`.
