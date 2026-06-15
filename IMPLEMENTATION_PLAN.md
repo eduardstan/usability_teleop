@@ -1,9 +1,9 @@
 # Implementation Plan (Canonical)
 
-Last updated: 2026-03-13
+Last updated: 2026-06-15
 
 ## Mission
-Maintain a clean, reproducible, publication-grade pipeline that regenerates all tables/figures used in `draft.tex` from documented commands and configs.
+Maintain a clean, reproducible, publication-grade pipeline that regenerates the submitted-paper tables and figures from documented commands and configs. The primary public path is `build-paper-artifacts`; ablation remains implemented as optional reviewer-response work.
 
 ## Current Architecture
 - Stage 0: data validation (`doctor`, `validate-data`).
@@ -23,10 +23,10 @@ Maintain a clean, reproducible, publication-grade pipeline that regenerates all 
 - Keep regression and classification outputs symmetric where methodologically valid.
 - Maintain permutation and inference outputs with corresponding figures.
 
-3. Ablation rigor
-- Keep feature-selection ablations as first-class pipeline outputs (class balancing currently disabled).
-- Expand ablation visual suite for publication-ready narratives.
-- Support configurable ablation worker parallelism via `--num-workers` while preserving deterministic defaults (`--num-workers 1`).
+3. Optional reviewer-response ablation
+- Keep feature-selection ablation commands functional and documented.
+- Do not present ablation as part of the submitted-paper reproduction path unless reviewers request it.
+- Preserve configurable ablation worker parallelism via `--num-workers`.
 
 4. Cluster operations
 - Keep stage-separated command flow so runs can be manually resumed by stage.
@@ -38,6 +38,6 @@ Maintain a clean, reproducible, publication-grade pipeline that regenerates all 
 - Keep full CLI/API parameter semantics explicit in markdown docs (defaults and config fallbacks).
 
 ## Definition of Done
-- A new contributor can reproduce all artifacts from README commands only.
+- A new contributor can reproduce the submitted-paper artifacts from README/EXPERIMENTS commands only.
 - No deprecated/retired command surfaces or stale planning documents remain.
 - Unit/smoke tests pass for CLI, protocol, stats, and visualization paths.

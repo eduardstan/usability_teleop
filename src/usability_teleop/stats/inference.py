@@ -26,43 +26,12 @@ class InferenceBundleConfig:
     baseline_regression_model: str
     baseline_classification_model: str
     bootstrap_iterations: int
-    bayesian_bootstrap_samples: int
     paired_alpha: float
-    fdr_alpha: float
     random_seed: int
 
 
 def _bootstrap_ci(values: np.ndarray, alpha: float = 0.05) -> tuple[float, float]:
     return float(np.quantile(values, alpha / 2)), float(np.quantile(values, 1 - alpha / 2))
-
-
-def _bh_adjust(p_values: np.ndarray) -> np.ndarray:
-    n = len(p_values)
-    order = np.argsort(np.nan_to_num(p_values, nan=1.0))
-    ranked = p_values[order]
-    adjusted = np.full(n, np.nan, dtype=float)
-    prev = 1.0
-    for i in range(n - 1, -1, -1):
-        p = ranked[i]
-        if np.isnan(p):
-            adj = np.nan
-        else:
-            adj = min(prev, p * n / (i + 1))
-            prev = adj
-        adjusted[order[i]] = adj
-    return adjusted
-
-
-def _bayesian_prob_improvement(diff: np.ndarray, n_samples: int, seed: int) -> float:
-    if np.allclose(diff, 0.0):
-        return 0.5
-    rng = np.random.default_rng(seed)
-    wins = 0
-    for _ in range(n_samples):
-        w = rng.dirichlet(np.ones(len(diff)))
-        if float(np.dot(w, diff)) > 0:
-            wins += 1
-    return float(wins / n_samples)
 
 
 def run_regression_inference(
@@ -121,13 +90,10 @@ def run_regression_inference(
                 "mae_ci_low": _bootstrap_ci(mae_boot)[0],
                 "mae_ci_high": _bootstrap_ci(mae_boot)[1],
                 "paired_p_value": p_wil,
-                "bayes_prob_improvement": _bayesian_prob_improvement(diff, cfg.bayesian_bootstrap_samples, cfg.random_seed),
             }
         )
     out = pd.DataFrame(rows)
-    out["paired_p_value_fdr"] = _bh_adjust(out["paired_p_value"].to_numpy(dtype=float))
-    out["paired_significant_fdr"] = out["paired_p_value_fdr"] < cfg.fdr_alpha
-    return out.sort_values("paired_p_value_fdr", na_position="last").reset_index(drop=True)
+    return out.sort_values("paired_p_value", na_position="last").reset_index(drop=True)
 
 
 def run_classification_inference(
@@ -175,7 +141,6 @@ def run_classification_inference(
         b = int(np.sum((best_correct == 1) & (base_correct == 0)))
         c = int(np.sum((best_correct == 0) & (base_correct == 1)))
         p_mcnemar = float(binomtest(min(b, c), b + c, p=0.5, alternative="two-sided").pvalue) if (b + c) > 0 else 1.0
-        diff = best_correct - base_correct
         boot_idx = rng.integers(0, len(y_true), size=(cfg.bootstrap_iterations, len(y_true)))
         auc_boot_vals: list[float] = []
         for idx in boot_idx:
@@ -198,10 +163,7 @@ def run_classification_inference(
                 "accuracy_ci_low": _bootstrap_ci(acc_boot)[0],
                 "accuracy_ci_high": _bootstrap_ci(acc_boot)[1],
                 "paired_p_value": p_mcnemar,
-                "bayes_prob_improvement": _bayesian_prob_improvement(diff.astype(float), cfg.bayesian_bootstrap_samples, cfg.random_seed),
             }
         )
     out = pd.DataFrame(rows)
-    out["paired_p_value_fdr"] = _bh_adjust(out["paired_p_value"].to_numpy(dtype=float))
-    out["paired_significant_fdr"] = out["paired_p_value_fdr"] < cfg.fdr_alpha
-    return out.sort_values("paired_p_value_fdr", na_position="last").reset_index(drop=True)
+    return out.sort_values("paired_p_value", na_position="last").reset_index(drop=True)

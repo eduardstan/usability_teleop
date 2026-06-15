@@ -25,9 +25,7 @@ from usability_teleop.viz.figures import (
     plot_regression_overview,
 )
 from usability_teleop.viz.inference_figures import (
-    plot_inference_bayesian,
     plot_inference_classification_ci,
-    plot_inference_pvalues,
     plot_inference_regression_ci,
 )
 
@@ -96,7 +94,9 @@ def test_figure_builders_smoke(tmp_path: Path) -> None:
             "target": ["usability", "usability"],
             "feature": ["f1", "f2"],
             "pearson_r": [0.5, -0.4],
+            "spearman_rho": [0.48, -0.42],
             "pearson_highlight": [True, True],
+            "spearman_highlight": [True, True],
         }
     )
     reg = pd.DataFrame({"model": ["Ridge"], "feature_set": ["x"], "r2_mean": [0.3]})
@@ -132,9 +132,6 @@ def test_figure_builders_smoke(tmp_path: Path) -> None:
             "r2_ci_low": [0.1],
             "r2_ci_high": [0.5],
             "paired_p_value": [0.04],
-            "paired_p_value_fdr": [0.05],
-            "paired_significant_fdr": [True],
-            "bayes_prob_improvement": [0.92],
         }
     )
     inf_cls = pd.DataFrame(
@@ -144,9 +141,6 @@ def test_figure_builders_smoke(tmp_path: Path) -> None:
             "auc_ci_low": [0.6],
             "auc_ci_high": [0.8],
             "paired_p_value": [0.06],
-            "paired_p_value_fdr": [0.07],
-            "paired_significant_fdr": [False],
-            "bayes_prob_improvement": [0.74],
         }
     )
 
@@ -158,9 +152,6 @@ def test_figure_builders_smoke(tmp_path: Path) -> None:
     plot_global_vs_target_specific_auc(cls_comparison, tmp_path / "cls_cmp.png")
     plot_inference_regression_ci(inf_reg, tmp_path / "inf_reg_ci.png")
     plot_inference_classification_ci(inf_cls, tmp_path / "inf_cls_ci.png")
-    plot_inference_pvalues(inf_reg, inf_cls, tmp_path / "inf_pvalues.png")
-    plot_inference_bayesian(inf_reg, inf_cls, tmp_path / "inf_bayes.png")
-
     assert (tmp_path / "corr.png").exists()
     assert (tmp_path / "reg.png").exists()
     assert (tmp_path / "cls.png").exists()
@@ -169,8 +160,6 @@ def test_figure_builders_smoke(tmp_path: Path) -> None:
     assert (tmp_path / "cls_cmp.png").exists()
     assert (tmp_path / "inf_reg_ci.png").exists()
     assert (tmp_path / "inf_cls_ci.png").exists()
-    assert (tmp_path / "inf_pvalues.png").exists()
-    assert (tmp_path / "inf_bayes.png").exists()
 
 
 def test_inference_bundle_smoke() -> None:
@@ -195,17 +184,15 @@ def test_inference_bundle_smoke() -> None:
         baseline_regression_model="Ridge",
         baseline_classification_model="RidgeLikeClassifier",
         bootstrap_iterations=20,
-        bayesian_bootstrap_samples=50,
         paired_alpha=0.05,
-        fdr_alpha=0.05,
         random_seed=42,
     )
     reg_inf = run_regression_inference(x, y_reg, fs, reg_specs, reg_best, cfg, "r2", 3, True, 42)
     cls_inf = run_classification_inference(x, y_cls, fs, cls_specs, cls_best, cfg, "roc_auc", 3, True, 42)
     assert not reg_inf.empty
     assert not cls_inf.empty
-    assert {"paired_p_value", "paired_p_value_fdr", "bayes_prob_improvement"}.issubset(reg_inf.columns)
-    assert {"paired_p_value", "paired_p_value_fdr", "bayes_prob_improvement"}.issubset(cls_inf.columns)
+    assert {"paired_p_value", "r2_ci_low", "r2_ci_high"}.issubset(reg_inf.columns)
+    assert {"paired_p_value", "auc_ci_low", "auc_ci_high"}.issubset(cls_inf.columns)
 
 
 def test_params_from_result_row_supports_unified_fold_params() -> None:

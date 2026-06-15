@@ -11,7 +11,7 @@ requires-python = ">=3.12,<3.13"
 authors = [
   { name = "Eduard" }
 ]
-license = { text = "Proprietary (until release)" }
+license = { text = "MIT" }
 dependencies = [
   "numpy==1.26.4",
   "pandas==2.2.3",

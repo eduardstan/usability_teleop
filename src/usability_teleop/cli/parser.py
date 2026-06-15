@@ -93,7 +93,7 @@ def build_parser() -> argparse.ArgumentParser:
     art.add_argument("--max-feature-sets", type=int, default=None)
     art.add_argument("--num-workers", type=int, default=1, help="Parallel workers for estimation/stat bundles.")
     art.add_argument("--top-k-per-axis", type=int, default=None)
-    art.add_argument("--max-targets", type=int, default=5)
+    art.add_argument("--max-targets", type=int, default=None)
     art.add_argument("--alpha", type=float, default=0.05)
     art.add_argument("--effect-threshold", type=float, default=0.30)
     art.add_argument("--n-permutations", type=int, default=None)
@@ -108,6 +108,15 @@ def build_parser() -> argparse.ArgumentParser:
     figs.add_argument("--figures-dir", default="outputs/figures")
     figs.add_argument("--runs-dir", default="outputs/runs")
     figs.set_defaults(func=_lazy_handler("usability_teleop.cli.commands_protocol", "cmd_build_figures"))
+
+    claims = sub.add_parser(
+        "build-claim-artifacts",
+        help="Build claim-support tables from existing estimation/stat-validation CSV tables",
+    )
+    claims.add_argument("--tables-dir", default="outputs/tables")
+    claims.add_argument("--figures-dir", default="outputs/figures")
+    claims.add_argument("--runs-dir", default="outputs/runs")
+    claims.set_defaults(func=_lazy_handler("usability_teleop.cli.commands_protocol", "cmd_build_claim_artifacts"))
 
     ab = sub.add_parser(
         "run-ablation",

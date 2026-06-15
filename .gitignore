@@ -21,6 +21,7 @@ outputs/runs/*
 !outputs/figures/.gitkeep
 !outputs/tables/.gitkeep
 !outputs/runs/.gitkeep
+outputs_cluster_snapshot/
 
 # Data staging
 data/interim/*

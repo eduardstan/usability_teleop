@@ -17,12 +17,10 @@ permutation:
   nested_default: false
 
 shap:
-  max_targets_default: 5
+  max_targets_default: 10
 
 inference:
   baseline_regression_model: LinearRegression
   baseline_classification_model: RidgeLikeClassifier
   bootstrap_iterations: 2000
-  bayesian_bootstrap_samples: 5000
   paired_alpha: 0.05
-  fdr_alpha: 0.05

@@ -45,9 +45,7 @@ class InferenceConfig:
     baseline_regression_model: str = "LinearRegression"
     baseline_classification_model: str = "RidgeLikeClassifier"
     bootstrap_iterations: int = 2000
-    bayesian_bootstrap_samples: int = 5000
     paired_alpha: float = 0.05
-    fdr_alpha: float = 0.05
 
 
 @dataclass(frozen=True)
@@ -88,14 +86,12 @@ def _from_dict(data: dict[str, Any]) -> ExperimentConfig:
             n_permutations_default=int(perm.get("n_permutations_default", 100)),
             nested_default=bool(perm.get("nested_default", False)),
         ),
-        shap=ShapConfig(max_targets_default=int(shap.get("max_targets_default", 5))),
+        shap=ShapConfig(max_targets_default=int(shap.get("max_targets_default", 10))),
         inference=InferenceConfig(
             baseline_regression_model=str(inf.get("baseline_regression_model", "LinearRegression")),
             baseline_classification_model=str(inf.get("baseline_classification_model", "RidgeLikeClassifier")),
             bootstrap_iterations=int(inf.get("bootstrap_iterations", 2000)),
-            bayesian_bootstrap_samples=int(inf.get("bayesian_bootstrap_samples", 5000)),
             paired_alpha=float(inf.get("paired_alpha", 0.05)),
-            fdr_alpha=float(inf.get("fdr_alpha", 0.05)),
         ),
     )
 

@@ -16,6 +16,14 @@ from usability_teleop.viz.theme import (
     apply_publication_theme,
 )
 
+NEGATIVE_TARGETS = {
+    "physical_demand",
+    "mental_demand",
+    "temporal_demand",
+    "effort",
+    "frustration",
+}
+
 
 def _save(fig: plt.Figure, path: Path) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -24,30 +32,52 @@ def _save(fig: plt.Figure, path: Path) -> None:
     plt.close(fig)
 
 
-def plot_correlation_heatmap(correlation_df: pd.DataFrame, output_path: Path, top_n: int = 20) -> None:
-    """Plot Pearson heatmap for top highlighted feature-target pairs."""
+def plot_correlation_heatmap(
+    correlation_df: pd.DataFrame,
+    output_path: Path,
+    metric: str = "pearson",
+    top_n: int = 20,
+) -> None:
+    """Plot correlation heatmap for top joint-highlighted feature-target pairs."""
     apply_publication_theme()
-    highlights = correlation_df[correlation_df["pearson_highlight"]].copy()
+    metric_name = metric.strip().lower()
+    metric_col = "pearson_r" if metric_name == "pearson" else "spearman_rho"
+    if metric_col not in correlation_df.columns:
+        return
+    if "joint_highlight" in correlation_df.columns:
+        highlights = correlation_df[correlation_df["joint_highlight"]].copy()
+    elif {"pearson_highlight", "spearman_highlight"}.issubset(correlation_df.columns):
+        highlights = correlation_df[
+            correlation_df["pearson_highlight"].astype(bool) & correlation_df["spearman_highlight"].astype(bool)
+        ].copy()
+    else:
+        highlights = pd.DataFrame()
     if highlights.empty:
         return
 
     top_features = (
-        highlights.assign(abs_r=highlights["pearson_r"].abs())
-        .sort_values("abs_r", ascending=False)
+        highlights.assign(abs_corr=highlights[metric_col].abs())
+        .dropna(subset=["abs_corr"])
+        .sort_values("abs_corr", ascending=False)
         .drop_duplicates("feature")
         .head(top_n)["feature"]
         .tolist()
     )
+    if not top_features:
+        return
 
     matrix = (
         correlation_df[correlation_df["feature"].isin(top_features)]
-        .pivot(index="feature", columns="target", values="pearson_r")
+        .pivot(index="feature", columns="target", values=metric_col)
         .sort_index()
     )
 
     fig, ax = plt.subplots(figsize=(10, max(6, len(matrix) * 0.2)))
     sns.heatmap(matrix, cmap="RdBu_r", center=0.0, ax=ax)
-    ax.set_title("Top Pearson Correlations (Highlighted)")
+    if metric_name == "pearson":
+        ax.set_title("Top Joint-Highlighted Pearson Correlations")
+    else:
+        ax.set_title("Top Joint-Highlighted Spearman Correlations")
     _save(fig, output_path)
 
 
@@ -181,6 +211,9 @@ def plot_permutation_summary(
     ax.set_title("Permutation Test P-values")
     ax.set_xlabel("p-value")
     ax.set_ylabel("Target")
+    leg = ax.get_legend()
+    if leg is not None:
+        leg.set_title("")
     _save(fig, output_path)
 
 
@@ -236,76 +269,81 @@ def plot_global_vs_target_specific_auc(comparison_df: pd.DataFrame, output_path:
     _save(fig, output_path)
 
 
-def plot_protocol_dashboard(
-    comparison_df: pd.DataFrame,
-    perm_reg_df: pd.DataFrame,
-    perm_cls_df: pd.DataFrame,
-    inf_reg_df: pd.DataFrame,
-    inf_cls_df: pd.DataFrame,
-    output_path: Path,
-) -> None:
-    """2x2 executive dashboard for key statistical outcomes."""
+def plot_questionnaire_boxplots(questionnaire_long_df: pd.DataFrame, output_path: Path) -> None:
+    """Boxplots of questionnaire responses for each subjective metric."""
     apply_publication_theme()
-    fig, axes = plt.subplots(2, 2, figsize=(12, 8))
-    ax1, ax2, ax3, ax4 = axes.flatten()
+    required = {"target", "response"}
+    if questionnaire_long_df.empty or not required.issubset(questionnaire_long_df.columns):
+        return
+    plot_df = questionnaire_long_df.copy()
+    fig, ax = plt.subplots(figsize=(12, 5))
+    sns.boxplot(data=plot_df, x="target", y="response", color=PRIMARY_BLUE, ax=ax)
+    sns.stripplot(data=plot_df, x="target", y="response", color=NEUTRAL_DARK, alpha=0.65, size=3, ax=ax)
+    ax.set_ylim(0.8, 5.2)
+    ax.set_title("Questionnaire Response Distributions")
+    ax.set_xlabel("Subjective Metric")
+    ax.set_ylabel("Likert Response (1-5)")
+    for label in ax.get_xticklabels():
+        label.set_rotation(35)
+        label.set_ha("right")
+    _save(fig, output_path)
 
-    if not comparison_df.empty:
-        top = comparison_df.sort_values("delta_r2", ascending=False).head(8)
-        sns.barplot(data=top, x="delta_r2", y="target", color=PRIMARY_BLUE, ax=ax1)
-        ax1.axvline(0.0, color=NEUTRAL_DARK, linestyle="--", linewidth=1)
-    ax1.set_title("Delta R2 (Local - Global)")
-    ax1.set_xlabel("delta R2")
-    ax1.set_ylabel("Target")
 
-    perm_frames: list[pd.DataFrame] = []
-    if not perm_reg_df.empty:
-        t = perm_reg_df[["target", "p_value"]].copy()
-        t["track"] = "regression"
-        perm_frames.append(t)
-    if not perm_cls_df.empty:
-        t = perm_cls_df[["target", "p_value"]].copy()
-        t["track"] = "classification"
-        perm_frames.append(t)
-    if perm_frames:
-        perm_all = pd.concat(perm_frames, ignore_index=True)
-        sns.histplot(data=perm_all, x="p_value", hue="track", bins=10, element="step", stat="count", ax=ax2)
-        ax2.axvline(0.05, color=PRIMARY_RED, linestyle="--", linewidth=1)
-    ax2.set_title("Permutation p-value Distribution")
-    ax2.set_xlabel("p-value")
-    ax2.set_ylabel("count")
+def plot_questionnaire_intermetric_correlation(questionnaire_long_df: pd.DataFrame, output_path: Path) -> None:
+    """Pearson correlation heatmap among questionnaire metrics after inversion of negative targets."""
+    apply_publication_theme()
+    required = {"user_id", "target", "response"}
+    if questionnaire_long_df.empty or not required.issubset(questionnaire_long_df.columns):
+        return
 
-    inf_frames: list[pd.DataFrame] = []
-    if not inf_reg_df.empty:
-        t = inf_reg_df[["target", "bayes_prob_improvement"]].copy()
-        t["track"] = "regression"
-        inf_frames.append(t)
-    if not inf_cls_df.empty:
-        t = inf_cls_df[["target", "bayes_prob_improvement"]].copy()
-        t["track"] = "classification"
-        inf_frames.append(t)
-    if inf_frames:
-        inf_all = pd.concat(inf_frames, ignore_index=True)
-        sns.boxplot(data=inf_all, x="track", y="bayes_prob_improvement", color=PRIMARY_BLUE, ax=ax3)
-        sns.stripplot(data=inf_all, x="track", y="bayes_prob_improvement", color=NEUTRAL_DARK, size=3, alpha=0.65, ax=ax3)
-        ax3.axhline(0.5, color=NEUTRAL_DARK, linestyle="--", linewidth=1)
-        ax3.axhline(0.95, color=PRIMARY_RED, linestyle=":", linewidth=1)
-    ax3.set_title("Bayesian Improvement Probabilities")
-    ax3.set_xlabel("track")
-    ax3.set_ylabel("P(improvement)")
-
-    sig_reg = int(perm_reg_df["significant"].sum()) if not perm_reg_df.empty and "significant" in perm_reg_df.columns else 0
-    sig_cls = int(perm_cls_df["significant"].sum()) if not perm_cls_df.empty and "significant" in perm_cls_df.columns else 0
-    summary = pd.DataFrame(
-        {
-            "metric": ["sig_reg_targets", "sig_cls_targets"],
-            "value": [sig_reg, sig_cls],
-        }
+    pivot = (
+        questionnaire_long_df[["user_id", "target", "response"]]
+        .copy()
+        .pivot_table(index="user_id", columns="target", values="response", aggfunc="mean")
     )
-    sns.barplot(data=summary, x="metric", y="value", color=PRIMARY_RED, ax=ax4)
-    ax4.set_title("Significant Targets (p < 0.05)")
-    ax4.set_xlabel("")
-    ax4.set_ylabel("count")
-    for label in ax4.get_xticklabels():
-        label.set_rotation(15)
+    if pivot.empty:
+        return
 
+    for col in sorted(NEGATIVE_TARGETS):
+        if col in pivot.columns:
+            pivot[col] = 6 - pivot[col]
+
+    preferred_order = [
+        "physical_demand",
+        "mental_demand",
+        "temporal_demand",
+        "effort",
+        "frustration",
+        "usability",
+        "responsiveness",
+        "realistic",
+        "intuitive",
+        "performance",
+    ]
+    ordered_cols = [col for col in preferred_order if col in pivot.columns] + [
+        col for col in pivot.columns.tolist() if col not in preferred_order
+    ]
+    corr = pivot[ordered_cols].corr(method="pearson")
+    if corr.empty:
+        return
+
+    fig, ax = plt.subplots(figsize=(10.5, 8.5))
+    sns.heatmap(
+        corr,
+        vmin=-1.0,
+        vmax=1.0,
+        center=0.0,
+        cmap="RdBu_r",
+        annot=True,
+        fmt=".2f",
+        square=True,
+        cbar_kws={"label": "Pearson r"},
+        ax=ax,
+    )
+    ax.set_title("Inter-Metric Pearson Correlations (Inverted Workload Scales)")
+    ax.set_xlabel("")
+    ax.set_ylabel("")
+    for label in ax.get_xticklabels():
+        label.set_rotation(35)
+        label.set_ha("right")
     _save(fig, output_path)
