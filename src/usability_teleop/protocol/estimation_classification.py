@@ -83,8 +83,9 @@ def run_classification_estimation(
                     )
                     fold_params.append(best_params)
                     y_true[test_idx] = y_bin[test_idx]
-                    y_pred[test_idx] = model.predict(x_test_s)
-                    y_score[test_idx] = _score_from_estimator(model, x_test_s)
+                    score, pred = _score_and_prediction_from_estimator(model, x_test_s)
+                    y_pred[test_idx] = pred
+                    y_score[test_idx] = score
                 rows.append(
                     {
                         "track": "classification",
@@ -110,14 +111,22 @@ def run_classification_estimation(
     return pd.DataFrame(rows).sort_values(["target", "auc"], ascending=[True, False]).reset_index(drop=True)
 
 
-def _score_from_estimator(estimator: Any, x_test: np.ndarray) -> float:
+def _score_and_prediction_from_estimator(estimator: Any, x_test: np.ndarray) -> tuple[float, int]:
     if hasattr(estimator, "predict_proba"):
         p = estimator.predict_proba(x_test)
-        return float(p[:, 1][0]) if p.ndim == 2 and p.shape[1] > 1 else float(p[0])
+        if p.ndim == 2 and p.shape[1] > 1:
+            classes = list(getattr(estimator, "classes_", range(p.shape[1])))
+            pos_idx = classes.index(1) if 1 in classes else 1
+            score = float(p[:, pos_idx][0])
+            return score, int(score >= 0.5)
+        score = float(p[0])
+        return score, int(score >= 0.5)
     if hasattr(estimator, "decision_function"):
         s = estimator.decision_function(x_test)
-        return float(s[0]) if isinstance(s, np.ndarray) else float(s)
-    return float(estimator.predict(x_test)[0])
+        score = float(s[0]) if isinstance(s, np.ndarray) else float(s)
+        return score, int(score >= 0.0)
+    pred = estimator.predict(x_test)[0]
+    return float(pred), int(pred)
 
 
 def _rebalance_binary_train(

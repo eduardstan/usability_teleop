@@ -6,7 +6,10 @@ from usability_teleop.analysis.preprocessing import (
     build_target_distribution_table,
     filter_axis_top_variance,
 )
-from usability_teleop.evaluation.classification import run_classification_benchmark
+from usability_teleop.evaluation.classification import (
+    _score_and_prediction_from_estimator,
+    run_classification_benchmark,
+)
 from usability_teleop.evaluation.regression import run_regression_target_specific
 from usability_teleop.features.ee_quat import FeatureSetSpec
 from usability_teleop.modeling.registry import ModelSpec
@@ -39,6 +42,25 @@ def test_variance_filter_and_target_distribution_smoke() -> None:
     y = pd.DataFrame({"usability": [1, 2, 3, 4, 5, 5]}, index=x_user.index)
     dist = build_target_distribution_table(y, y)
     assert {"track", "target", "n"}.issubset(dist.columns)
+
+
+class _InconsistentProbabilityEstimator:
+    classes_ = np.array([0, 1])
+
+    def predict_proba(self, x):
+        return np.array([[0.2, 0.8]])
+
+    def predict(self, x):
+        return np.array([0])
+
+
+def test_score_consistent_prediction_prefers_probability_score() -> None:
+    score, pred = _score_and_prediction_from_estimator(
+        _InconsistentProbabilityEstimator(),
+        np.zeros((1, 1)),
+    )
+    assert score == 0.8
+    assert pred == 1
 
 
 def test_classification_balance_mode_smoke() -> None:

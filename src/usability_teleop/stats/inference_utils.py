@@ -86,14 +86,21 @@ def loso_classification_trace(
                 random_seed=inner_cv_seed,
             ),
         )
-        y_pred[test_idx] = model.predict(x_test_s)
         if hasattr(model, "predict_proba"):
             prob = model.predict_proba(x_test_s)
-            y_score[test_idx] = prob[:, 1] if prob.shape[1] > 1 else prob[:, 0]
+            if prob.shape[1] > 1:
+                classes = list(getattr(model, "classes_", range(prob.shape[1])))
+                pos_idx = classes.index(1) if 1 in classes else 1
+                y_score[test_idx] = prob[:, pos_idx]
+            else:
+                y_score[test_idx] = prob[:, 0]
+            y_pred[test_idx] = (y_score[test_idx] >= 0.5).astype(int)
         elif hasattr(model, "decision_function"):
             score = model.decision_function(x_test_s)
             y_score[test_idx] = score if np.ndim(score) else [score]
+            y_pred[test_idx] = (y_score[test_idx] >= 0.0).astype(int)
         else:
+            y_pred[test_idx] = model.predict(x_test_s)
             y_score[test_idx] = y_pred[test_idx]
     auc = float(roc_auc_score(y_true, y_score)) if len(np.unique(y_true)) > 1 else float("nan")
     return y_true, y_pred, y_score, auc

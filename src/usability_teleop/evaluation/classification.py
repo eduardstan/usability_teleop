@@ -19,19 +19,22 @@ from usability_teleop.modeling.registry import ModelSpec, build_estimator
 ClassBalanceMode = Literal["none", "smote"]
 
 
-def _auc_from_estimator(estimator: Any, x_test: np.ndarray) -> float:
+def _score_and_prediction_from_estimator(estimator: Any, x_test: np.ndarray) -> tuple[float, int]:
     if hasattr(estimator, "predict_proba"):
         prob = estimator.predict_proba(x_test)
         if prob.ndim == 2 and prob.shape[1] > 1:
-            return float(prob[:, 1][0])
-        return float(prob[0])
+            classes = list(getattr(estimator, "classes_", range(prob.shape[1])))
+            pos_idx = classes.index(1) if 1 in classes else 1
+            score = float(prob[:, pos_idx][0])
+            return score, int(score >= 0.5)
+        score = float(prob[0])
+        return score, int(score >= 0.5)
     if hasattr(estimator, "decision_function"):
         score = estimator.decision_function(x_test)
-        if isinstance(score, np.ndarray):
-            return float(score[0])
-        return float(score)
+        score = float(score[0]) if isinstance(score, np.ndarray) else float(score)
+        return score, int(score >= 0.0)
     pred = estimator.predict(x_test)
-    return float(pred[0])
+    return float(pred[0]), int(pred[0])
 
 
 def _rebalance_binary_train(
@@ -167,8 +170,9 @@ def run_classification_benchmark(
                     fold_params.append(best_params)
 
                     y_true_all[test_idx] = y_bin[test_idx]
-                    y_pred_all[test_idx] = best_model.predict(x_test_s)
-                    y_score_all[test_idx] = _auc_from_estimator(best_model, x_test_s)
+                    score, pred = _score_and_prediction_from_estimator(best_model, x_test_s)
+                    y_pred_all[test_idx] = pred
+                    y_score_all[test_idx] = score
 
                 if len(np.unique(y_true_all)) > 1:
                     auc = float(roc_auc_score(y_true_all, y_score_all))
